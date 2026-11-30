@@ -19,10 +19,11 @@ Resimleri seçip sıralayan, sayfa sayfa kırpan ve PDF'e dönüştüren yerel b
 - `host_permissions` yalnızca Instagram CDN'leri (`*.cdninstagram.com`, `*.fbcdn.net`): uygulama sayfası resimleri CORS'a takılmadan `fetch` eder (`p.remoteUrl` → `loadPage`).
 
 ## Kod yapısı (`app.js`)
-- Sayfa nesnesi: `{ id, name, url, w, h, thumb, rot, crop, orient, fit, noMargin, aspect, modified, loading, remoteUrl? }`.
+- Sayfa nesnesi: `{ id, name, url, w, h, thumb, rot, crop, orient, fit, stretch, noMargin, aspect, modified, loading, remoteUrl? }`.
   - `w`, `h`: döndürülmemiş orijinal piksel boyutu. `rot`: 0/90/180/270.
   - `crop`: **döndürülmüş** resmin piksel koordinatlarında `{x, y, w, h}`; `null` = resmin tamamı.
   - `orient` / `fit` / `noMargin`: sayfaya özel ayar; `null` ise genel ayar (`S`) kullanılır (`effOf`).
+  - `stretch` (0–100): "Oranı esnet"; resmin en-boy oranı içerik alanınınkine doğru bu oranda (geometrik) yaklaştırılır, %100'de alanı kesmeden tam doldurur. `layout` sonucu `sx` (yatay esnetme katsayısı) döner; `drawRegion` eşit olmayan ölçeği zaten destekler.
   - `aspect`: `'free'`, sayı metni (`'1.3333'`) ya da `'page-portrait'` / `'page-landscape'` ("sayfaya oturt").
 - `layout(crop, eff)`: sayfa boyutu (mm), resmin yerleşeceği alan `dest` (mm) ve kullanılacak kaynak bölge `src` (px). Kart önizlemesi, düzenleyici önizlemesi ve PDF çıktısı aynı fonksiyonu kullanır.
 - `drawRegion(ctx, img, natW, natH, rot, src, dest)`: döndürme + kırpma + ölçeklemeyi tek seferde çizer.

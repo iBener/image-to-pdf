@@ -17,7 +17,7 @@ const collator = new Intl.Collator('tr', { numeric: true, sensitivity: 'base' })
 const IS_EXT = location.protocol === 'chrome-extension:' && typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.id);
 
 /* ---------------- Ayarlar ---------------- */
-const DEFAULTS = { size: 'A4', orient: 'auto', fit: 'contain', margin: 10, dpi: 200, quality: 90, filename: 'belge' };
+const DEFAULTS = { size: 'A4', orient: 'auto', fit: 'contain', stretch: 0, margin: 10, dpi: 200, quality: 90, filename: 'belge' };
 const S = { ...DEFAULTS };
 try { Object.assign(S, JSON.parse(localStorage.getItem('resim-pdf-settings') || '{}')); } catch (_) {}
 function saveSettings() { try { localStorage.setItem('resim-pdf-settings', JSON.stringify(S)); } catch (_) {} }
@@ -30,7 +30,10 @@ let uid = 0;
 function rotDims(p, rot = p.rot) { return rot % 180 ? [p.h, p.w] : [p.w, p.h]; }
 function fullCrop(p, rot = p.rot) { const [W, H] = rotDims(p, rot); return { x: 0, y: 0, w: W, h: H }; }
 function cropOf(p) { return p.crop || fullCrop(p); }
-function effOf(o) { return { orient: o.orient || S.orient, fit: o.fit || S.fit, margin: o.noMargin ? 0 : S.margin }; }
+function effOf(o) {
+  const stretch = o.stretch == null ? S.stretch : o.stretch;
+  return { orient: o.orient || S.orient, fit: o.fit || S.fit, margin: o.noMargin ? 0 : S.margin, stretch: clamp(+stretch || 0, 0, 100) };
+}
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 function pageBox(orient, margin) {
@@ -52,19 +55,24 @@ function layout(c, e) {
   }
   const orient = e.orient === 'auto' ? (c.w > c.h ? 'landscape' : 'portrait') : e.orient;
   const { pw, ph, area: A } = pageBox(orient, e.margin);
+  // Esnetme: resmin en-boy oranı, sayfanın içerik alanının oranına doğru e.stretch (%) kadar yaklaştırılır.
+  // sx: yatay esnetme katsayısı (1 = bozulmasız). %100'de resim alanı tam doldurur, hiçbir şey kesilmez.
+  const t = (e.stretch || 0) / 100;
+  const sx = t > 0 ? Math.pow((A.w / A.h) / (c.w / c.h), t) : 1;
+  const cw = c.w * sx; // esnetilmiş genişlik (px)
   let dest, src;
   if (e.fit === 'cover') {
-    const s = Math.max(A.w / c.w, A.h / c.h);
-    const vw = A.w / s, vh = A.h / s;
+    const s = Math.max(A.w / cw, A.h / c.h);
+    const vw = A.w / s / sx, vh = A.h / s;
     src = { x: c.x + (c.w - vw) / 2, y: c.y + (c.h - vh) / 2, w: vw, h: vh };
     dest = { ...A };
   } else {
-    const s = Math.min(A.w / c.w, A.h / c.h);
-    const w = c.w * s, h = c.h * s;
+    const s = Math.min(A.w / cw, A.h / c.h);
+    const w = cw * s, h = c.h * s;
     dest = { x: A.x + (A.w - w) / 2, y: A.y + (A.h - h) / 2, w, h };
     src = c;
   }
-  return { pw, ph, dest, src, area: A, orient };
+  return { pw, ph, dest, src, area: A, orient, sx };
 }
 
 /** Kırpma alanını 90° döndürür (dir: 1 = saat yönü, -1 = tersi). */
@@ -83,6 +91,9 @@ function refitRatio(c, r, W, H) {
   const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
   return { x: clamp(cx - w / 2, 0, W - w), y: clamp(cy - h / 2, 0, H - h), w, h };
 }
+
+/** Esnetme katsayısının görünen bozulma yüzdesi (ör. 1.08 → 8). */
+function stretchPct(sx) { return Math.round((Math.max(sx, 1 / sx) - 1) * 100); }
 
 function isFullCrop(c, W, H) {
   const tx = W * 0.004, ty = H * 0.004;
@@ -243,7 +254,7 @@ async function addFiles(fileList) {
   files.sort((a, b) => collator.compare(a.name, b.name));
   const added = files.map(f => {
     const p = { id: ++uid, name: f.name, file: f, modified: f.lastModified, rot: 0, crop: null,
-      orient: null, fit: null, noMargin: false, aspect: 'free', loading: true };
+      orient: null, fit: null, stretch: null, noMargin: false, aspect: 'free', loading: true };
     pages.push(p);
     return p;
   });
@@ -364,6 +375,7 @@ function updateCard(p) {
   if (p.rot) badges.push(`<span class="badge">${p.rot}°</span>`);
   if (S.size !== 'image') badges.push(`<span class="badge">${L.orient === 'landscape' ? 'Yatay' : 'Dikey'}</span>`);
   if (p.fit) badges.push(`<span class="badge">${p.fit === 'cover' ? 'Doldur' : 'Sığdır'}</span>`);
+  if (L.sx && Math.abs(L.sx - 1) > 0.005) badges.push(`<span class="badge" title="Resmin en-boy oranı sayfaya uydurmak için değiştirildi">Esnetildi %${stretchPct(L.sx)}</span>`);
   if (p.noMargin) badges.push('<span class="badge">Tam sayfa</span>');
   el.querySelector('.badges').innerHTML = badges.join('');
 }
@@ -491,6 +503,7 @@ setupSegmented($('#sOrient'), 'orient');
 setupSegmented($('#sFit'), 'fit');
 $('#sSize').addEventListener('change', e => { S.size = e.target.value; onSettingsChanged(); });
 $('#sMargin').addEventListener('input', e => { S.margin = +e.target.value; onSettingsChanged(); });
+$('#sStretch').addEventListener('input', e => { S.stretch = +e.target.value; onSettingsChanged(); });
 $('#sDpi').addEventListener('change', e => { S.dpi = +e.target.value; saveSettings(); });
 $('#sQuality').addEventListener('input', e => { S.quality = +e.target.value; $('#qualityVal').textContent = S.quality + '%'; saveSettings(); });
 $('#sFilename').addEventListener('input', e => { S.filename = e.target.value; saveSettings(); });
@@ -501,6 +514,8 @@ function syncSettingsUI() {
   $$('#sFit button').forEach(b => b.classList.toggle('active', b.dataset.v === S.fit));
   $('#sMargin').value = S.margin;
   $('#marginVal').textContent = S.margin + ' mm';
+  $('#sStretch').value = S.stretch;
+  $('#stretchVal').textContent = '%' + S.stretch;
   $('#sDpi').value = String(S.dpi);
   $('#sQuality').value = S.quality;
   $('#qualityVal').textContent = S.quality + '%';
@@ -508,6 +523,7 @@ function syncSettingsUI() {
   const img = S.size === 'image';
   $('#orientField').classList.toggle('disabled', img);
   $('#fitField').classList.toggle('disabled', img);
+  $('#stretchField').classList.toggle('disabled', img);
 }
 
 let renderTimer = 0;
@@ -555,7 +571,7 @@ function openEditor(idx) {
   if (!p || p.loading) return;
   ed.idx = idx;
   ed.p = p;
-  ed.t = { rot: p.rot, crop: p.crop ? { ...p.crop } : null, orient: p.orient, fit: p.fit, noMargin: p.noMargin, aspect: p.aspect || 'free' };
+  ed.t = { rot: p.rot, crop: p.crop ? { ...p.crop } : null, orient: p.orient, fit: p.fit, stretch: p.stretch == null ? null : p.stretch, noMargin: p.noMargin, aspect: p.aspect || 'free' };
   $('#editor').hidden = false;
   document.body.classList.add('modal-open');
   $('#edTitle').textContent = `Sayfa ${idx + 1} / ${pages.length}`;
@@ -661,6 +677,7 @@ function renderEdPreview() {
   if (S.size !== 'image') {
     parts.push(L.orient === 'landscape' ? 'Yatay' : 'Dikey');
     parts.push(eff.fit === 'cover' ? 'Doldur' : 'Sığdır');
+    if (Math.abs(L.sx - 1) > 0.005) parts.push(`%${stretchPct(L.sx)} ${L.sx > 1 ? 'yatay' : 'dikey'} esnetildi`);
   }
   parts.push(eff.margin ? `${eff.margin} mm kenar` : 'kenar boşluksuz');
   parts.push(`${Math.round(crop.w)} × ${Math.round(crop.h)} px`);
@@ -676,6 +693,15 @@ function syncEditorControls() {
   $('#edNoMargin').checked = !!t.noMargin;
   $('#edOrient').disabled = S.size === 'image';
   $('#edFit').disabled = S.size === 'image';
+  syncEdStretch();
+}
+function syncEdStretch() {
+  const t = ed.t, own = t.stretch != null;
+  const v = own ? t.stretch : S.stretch;
+  $('#edStretch').value = v;
+  $('#edStretchVal').textContent = '%' + v + (own ? '' : ' (genel ayar)');
+  $('#edStretchReset').hidden = !own;
+  $('#edStretchField').classList.toggle('disabled', S.size === 'image');
 }
 
 /** Seçili oranı kırpıcıya uygular; mevcut kırpma alanının merkezini ve büyüklüğünü mümkün olduğunca korur. */
@@ -742,6 +768,8 @@ $('#edOrient').addEventListener('change', e => {
   }
 });
 $('#edFit').addEventListener('change', e => { ed.t.fit = e.target.value || null; scheduleEdPreview(); });
+$('#edStretch').addEventListener('input', e => { ed.t.stretch = +e.target.value; syncEdStretch(); scheduleEdPreview(); });
+$('#edStretchReset').addEventListener('click', () => { ed.t.stretch = null; syncEdStretch(); scheduleEdPreview(); });
 $('#edNoMargin').addEventListener('change', e => {
   ed.t.noMargin = e.target.checked;
   if (ed.t.aspect.startsWith('page-')) applyAspect(); else scheduleEdPreview();
@@ -755,6 +783,7 @@ function commitEditor() {
   p.crop = t.crop && !isFullCrop(t.crop, W, H) ? { ...t.crop } : null;
   p.orient = t.orient || null;
   p.fit = t.fit || null;
+  p.stretch = t.stretch == null ? null : t.stretch;
   p.noMargin = !!t.noMargin;
   p.aspect = t.aspect;
   updateCard(p);
@@ -801,7 +830,9 @@ async function buildPdf(onProgress) {
     const img = await loadImg(p.url);
     const pxPerMm = S.dpi / 25.4;
     let tw = L.dest.w * pxPerMm, th = L.dest.h * pxPerMm;
-    if (L.src.w < tw) { tw = L.src.w; th = L.src.h; } // büyütme yapma
+    // büyütme yapma (esnetmede yatay ve dikey ölçek farklı olabilir; büyük olanı esas al)
+    const down = Math.max(L.src.w / tw, L.src.h / th);
+    if (down < 1) { tw *= down; th *= down; }
     tw = Math.max(1, Math.round(tw));
     th = Math.max(1, Math.round(th));
     const c = document.createElement('canvas');
@@ -890,7 +921,7 @@ function addRemoteBatch(b) {
   const added = (b.items || []).map((it, i) => {
     const p = {
       id: ++uid, name: `${who}_${b.code}_${String(i + 1).padStart(2, '0')}.jpg`, file: null, remoteUrl: it.url,
-      modified: now + i, rot: 0, crop: null, orient: null, fit: null, noMargin: false, aspect: 'free', loading: true,
+      modified: now + i, rot: 0, crop: null, orient: null, fit: null, stretch: null, noMargin: false, aspect: 'free', loading: true,
     };
     pages.push(p);
     return p;

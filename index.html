@@ -79,6 +79,10 @@
           <button data-v="cover" title="Resim sayfayı doldurur, taşan kısımlar kesilir">Doldur</button>
         </div>
       </div>
+      <label class="field" id="stretchField" title="Resmin en-boy oranını sayfanınkine doğru değiştirir. %0: oran korunur. %100: resim sayfayı tam doldurur, hiçbir yeri kesilmez, ama biraz uzar ya da basıklaşır.">
+        <span>Oranı esnet <em id="stretchVal"></em></span>
+        <input type="range" id="sStretch" min="0" max="100" step="5">
+      </label>
       <label class="field">
         <span>Kenar boşluğu <em id="marginVal"></em></span>
         <input type="range" id="sMargin" min="0" max="40" step="1">
@@ -186,6 +190,10 @@
               <option value="cover">Doldur</option>
             </select>
           </label>
+          <div class="field" id="edStretchField" title="Resmin en-boy oranını sayfanınkine doğru değiştirir. %0: oran korunur. %100: resim sayfayı tam doldurur, hiçbir yeri kesilmez, ama biraz uzar ya da basıklaşır.">
+            <span>Oranı esnet <em id="edStretchVal"></em> <button type="button" id="edStretchReset" class="link-btn">genel ayara dön</button></span>
+            <input type="range" id="edStretch" min="0" max="100" step="5">
+          </div>
           <label class="check"><input type="checkbox" id="edNoMargin"> Kenar boşluğu olmasın (tam sayfa)</label>
         </div>
       </div>
